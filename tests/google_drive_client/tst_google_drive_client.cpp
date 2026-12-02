@@ -602,10 +602,22 @@ private slots:
     void disabledDocsApiIsReported()
     {
         FakeNetworkAccessManager nam;
-        nam.responses = { { 403, R"({"error":{"code":403,"message":"Google Docs API has not been )"
-                                 R"(used in project 1 before or it is disabled.","status":)"
-                                 R"("PERMISSION_DENIED","details":[{"@type":"type.googleapis.)"
-                                 R"(com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED"}]}})" } };
+        //
+        // Built as JSON objects: a raw string split over several lines confuses moc
+        //
+        const QJsonObject disabled{
+            { "error",
+              QJsonObject{
+                  { "code", 403 },
+                  { "message",
+                    "Google Docs API has not been used in project 1 before or it is disabled." },
+                  { "status", "PERMISSION_DENIED" },
+                  { "details",
+                    QJsonArray{ QJsonObject{ { "@type", "type.googleapis.com/google.rpc.ErrorInfo" },
+                                             { "reason", "SERVICE_DISABLED" } } } },
+              } },
+        };
+        nam.responses = { { 403, QJsonDocument(disabled).toJson(QJsonDocument::Compact) } };
         GoogleDriveClient client(&nam);
         prepareClient(nam, client);
 
