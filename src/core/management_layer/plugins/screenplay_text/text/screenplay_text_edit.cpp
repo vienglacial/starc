@@ -1101,9 +1101,9 @@ void ScreenplayTextEdit::paintEvent(QPaintEvent* _event)
                 const qreal bandPadding = DesignSystem::layout().px2();
                 qreal bandLeft = cursorR.left() - DesignSystem::layout().px4();
                 //
-                // ... a shown scene number is inside the band, before the heading
+                // ... the scene number is inside the band, before the heading
                 //
-                if (isLeftToRight && d->showSceneNumber) {
+                if (isLeftToRight) {
                     const auto sceneNumber = d->document.sceneNumber(block);
                     if (!sceneNumber.isEmpty()) {
                         bandLeft -= TextHelper::fineTextWidthF(sceneNumber + QLatin1Char(' '),
@@ -1442,7 +1442,14 @@ void ScreenplayTextEdit::paintEvent(QPaintEvent* _event)
                     //
                     // Прорисовка номеров сцен, если необходимо
                     //
-                    if (d->showSceneNumber && blockType == TextParagraphType::SceneHeading) {
+                    //
+                    // Jenny Script fork: the number before the heading is always drawn, like in the
+                    // Google Doc. A project that overrides the common settings keeps its own (often
+                    // off) value and the settings screen then saves it as the common one, so the
+                    // setting only rules the number in the right margin now.
+                    //
+                    if (blockType == TextParagraphType::SceneHeading
+                        && (isLeftToRight || d->showSceneNumber)) {
                         //
                         // Определим номер сцены
                         //
@@ -1481,7 +1488,7 @@ void ScreenplayTextEdit::paintEvent(QPaintEvent* _event)
                                 QRectF rect(topLeft, bottomRight);
                                 painter.drawText(rect, Qt::AlignRight | Qt::AlignTop, sceneNumber);
                             }
-                            if (d->showSceneNumberOnRight) {
+                            if (d->showSceneNumber && d->showSceneNumberOnRight) {
                                 QPointF topLeft(isLeftToRight ? (textRight + leftDelta)
                                                               : (pageLeft - leftDelta),
                                                 cursorR.top());
