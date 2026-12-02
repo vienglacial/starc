@@ -4767,6 +4767,14 @@ Các tệp sau sẽ không được nhập:
             <source>Open in Google Docs</source>
             <translation>Mở trên Google Docs</translation>
         </message>
+        <message>
+            <source>Turn on live sync with Google Docs</source>
+            <translation>Bật tự đẩy lên Google Docs</translation>
+        </message>
+        <message>
+            <source>Turn off live sync with Google Docs</source>
+            <translation>Tắt tự đẩy lên Google Docs</translation>
+        </message>
     </context>
     <context>
         <name>ManagementLayer::ProjectsManager</name>
@@ -23128,6 +23136,74 @@ Nếu bạn làm việc liên tục, dự án được lưu mỗi 3 phút.</tran
         <message>
             <source>The title page, logline, synopsis and treatment are in the Google Doc "%1" in the same folder. Changes made there are not pulled into the app.</source>
             <translation>Trang bìa, logline, synopsis và treatment nằm trong Google Doc "%1" cùng thư mục. Những gì sửa ở đó sẽ không được kéo về app.</translation>
+        </message>
+        <message>
+            <source>the screenplay has paragraphs side by side.</source>
+            <translation>kịch bản có đoạn chia đôi trang (hai cột cạnh nhau).</translation>
+        </message>
+        <message>
+            <source>there is a table in the Google Doc.</source>
+            <translation>trong Google Doc có bảng.</translation>
+        </message>
+        <message>
+            <source>there is a picture, a page break or another object in the Google Doc.</source>
+            <translation>trong Google Doc có hình ảnh, ngắt trang hoặc đối tượng khác không phải chữ.</translation>
+        </message>
+        <message>
+            <source>there are suggested edits in the Google Doc. Accept or reject them first.</source>
+            <translation>trong Google Doc còn đề xuất chỉnh sửa chưa duyệt. Hãy chấp nhận hoặc từ chối chúng trước.</translation>
+        </message>
+        <message>
+            <source>the content of the Google Doc can't be read.</source>
+            <translation>không đọc được nội dung Google Doc.</translation>
+        </message>
+        <message>
+            <source>the Google Docs API is not enabled in the Google Cloud project of this build.</source>
+            <translation>Google Docs API chưa được bật trong dự án Google Cloud của bản app này.</translation>
+        </message>
+        <message>
+            <source>Google refused the changes.</source>
+            <translation>Google từ chối các thay đổi.</translation>
+        </message>
+        <message>
+            <source>Replace the whole Google Doc?</source>
+            <translation>Thay toàn bộ Google Doc?</translation>
+        </message>
+        <message>
+            <source>Jenny Script can't change only the edited parts of the Google Doc: %1
+
+Replace the whole Google Doc with the text from the app? The comments in it will lose their place.</source>
+            <translation>Jenny Script không sửa riêng được những chỗ đã đổi trong Google Doc: %1
+
+Thay toàn bộ Google Doc bằng nội dung trong app? Các nhận xét trong đó sẽ mất chỗ gắn.</translation>
+        </message>
+        <message>
+            <source>Replace</source>
+            <translation>Thay toàn bộ</translation>
+        </message>
+        <message>
+            <source>Somebody changed the text of the Google Doc "%1". Live sync was turned off so these changes are not overwritten. Pull them into a new draft? The current text will not be changed.</source>
+            <translation>Có người vừa sửa chữ trong Google Doc "%1". Đã tắt tự đẩy để không ghi đè lên phần họ sửa. Kéo các thay đổi về thành bản nháp mới không? Nội dung hiện tại sẽ không bị đổi.</translation>
+        </message>
+        <message>
+            <source>Live sync with Google Docs</source>
+            <translation>Tự đẩy lên Google Docs</translation>
+        </message>
+        <message>
+            <source>Live sync is on. A few seconds after you stop typing, the changes go to the Google Doc. Only the changed parts are replaced, so the comments stay in place.
+
+When somebody changes the text in the Google Doc, live sync stops and offers to pull the changes, they are not overwritten.</source>
+            <translation>Đã bật tự đẩy. Bạn ngừng gõ vài giây là thay đổi được đẩy lên Google Doc. App chỉ sửa đúng những chỗ đã đổi nên các nhận xét vẫn giữ nguyên chỗ.
+
+Nếu có người sửa chữ trực tiếp trên Google Doc, app sẽ tắt tự đẩy và hỏi bạn có muốn kéo phần họ sửa về không, chứ không ghi đè lên.</translation>
+        </message>
+        <message>
+            <source>The Google Doc of the screenplay was deleted, live sync was turned off. Push the screenplay again to make a new Google Doc.</source>
+            <translation>Google Doc của kịch bản đã bị xóa nên app đã tắt tự đẩy. Hãy đẩy kịch bản lên lại để tạo Google Doc mới.</translation>
+        </message>
+        <message>
+            <source>Live sync was turned off: Jenny Script can't change only the edited parts of the Google Doc "%1": %2</source>
+            <translation>Đã tắt tự đẩy: Jenny Script không sửa riêng được những chỗ đã đổi trong Google Doc "%1": %2</translation>
         </message>
     </context>
     <context>

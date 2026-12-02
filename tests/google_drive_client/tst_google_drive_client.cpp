@@ -541,6 +541,87 @@ private slots:
         QCOMPARE(nam.requests.size(), 1);
     }
 
+    void googleDocumentIsRead()
+    {
+        FakeNetworkAccessManager nam;
+        nam.responses = { { 200, R"({"revisionId":"rev-1","body":{"content":[]}})" } };
+        GoogleDriveClient client(&nam);
+        prepareClient(nam, client);
+
+        bool done = false;
+        QJsonObject document;
+        client.googleDocument("doc-1", [&](const QJsonObject& _document,
+                                           const GoogleDriveError& _error) {
+            QVERIFY(!_error.isError());
+            document = _document;
+            done = true;
+        });
+        QTRY_VERIFY(done);
+
+        QCOMPARE(document.value("revisionId").toString(), QStringLiteral("rev-1"));
+        const auto& request = nam.requests.constFirst();
+        QCOMPARE(request.verb, QByteArray("GET"));
+        QCOMPARE(request.url.host(), QStringLiteral("docs.googleapis.com"));
+        QCOMPARE(request.url.path(), QStringLiteral("/v1/documents/doc-1"));
+        QVERIFY(request.query("fields").contains("body"));
+        QCOMPARE(request.request.rawHeader("Authorization"), QByteArray("Bearer token-1"));
+    }
+
+    void googleDocumentIsUpdated()
+    {
+        FakeNetworkAccessManager nam;
+        nam.responses = { { 200, R"({"documentId":"doc-1","replies":[{}]})" } };
+        GoogleDriveClient client(&nam);
+        prepareClient(nam, client);
+
+        const QJsonObject body{
+            { "requests",
+              QJsonArray{ QJsonObject{
+                  { "insertText",
+                    QJsonObject{ { "location", QJsonObject{ { "index", 1 } } },
+                                 { "text", QStringLiteral("Cảnh 1") } } } } } },
+            { "writeControl", QJsonObject{ { "requiredRevisionId", "rev-1" } } },
+        };
+        bool done = false;
+        client.updateGoogleDocument("doc-1", body,
+                                    [&](const QJsonObject& _reply, const GoogleDriveError& _error) {
+                                        QVERIFY(!_error.isError());
+                                        QCOMPARE(_reply.value("documentId").toString(),
+                                                 QStringLiteral("doc-1"));
+                                        done = true;
+                                    });
+        QTRY_VERIFY(done);
+
+        const auto& request = nam.requests.constFirst();
+        QCOMPARE(request.verb, QByteArray("POST"));
+        QCOMPARE(request.url.host(), QStringLiteral("docs.googleapis.com"));
+        QCOMPARE(request.url.path(), QStringLiteral("/v1/documents/doc-1:batchUpdate"));
+        QCOMPARE(QJsonDocument::fromJson(request.body).object(), body);
+    }
+
+    void disabledDocsApiIsReported()
+    {
+        FakeNetworkAccessManager nam;
+        nam.responses = { { 403, R"({"error":{"code":403,"message":"Google Docs API has not been )"
+                                 R"(used in project 1 before or it is disabled.","status":)"
+                                 R"("PERMISSION_DENIED","details":[{"@type":"type.googleapis.)"
+                                 R"(com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED"}]}})" } };
+        GoogleDriveClient client(&nam);
+        prepareClient(nam, client);
+
+        bool done = false;
+        GoogleDriveError error;
+        client.googleDocument("doc-1", [&](const QJsonObject&, const GoogleDriveError& _error) {
+            error = _error;
+            done = true;
+        });
+        QTRY_VERIFY(done);
+
+        QCOMPARE(error.type, GoogleDriveError::Type::Forbidden);
+        QCOMPARE(error.reason, QStringLiteral("SERVICE_DISABLED"));
+        QCOMPARE(nam.requests.size(), 1);
+    }
+
     void invalidJsonIsReported()
     {
         FakeNetworkAccessManager nam;

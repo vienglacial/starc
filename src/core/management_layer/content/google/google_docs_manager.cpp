@@ -8,6 +8,7 @@
 #include <business_layer/document/screenplay/text/screenplay_text_document.h>
 #include <business_layer/document/text/text_cursor.h>
 #include <business_layer/export/docx_fonts.h>
+#include <business_layer/export/google_doc_sync.h>
 #include <business_layer/export/screenplay/screenplay_docx_exporter.h>
 #include <business_layer/export/screenplay/screenplay_dossier.h>
 #include <business_layer/export/screenplay/screenplay_export_options.h>
@@ -15,6 +16,7 @@
 #include <business_layer/import/import_options.h>
 #include <business_layer/import/screenplay/screenplay_fountain_importer.h>
 #include <business_layer/import/screenplay/screenplay_google_doc_importer.h>
+#include <business_layer/model/abstract_model.h>
 #include <business_layer/model/screenplay/screenplay_information_model.h>
 #include <business_layer/model/screenplay/text/screenplay_text_model.h>
 #include <business_layer/model/text/text_model_text_item.h>
@@ -32,6 +34,9 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QPointer>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -51,6 +56,14 @@ const QString kDocxMimeType = QStringLiteral(
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
 const QString kHtmlMimeType = QStringLiteral("text/html; charset=UTF-8");
 constexpr int kChangesCheckIntervalMs = 60 * 1000;
+constexpr int kLiveSyncTickMs = 1000;
+/**
+ * @brief Live sync pushes this long after the last change, or after the longest wait while the
+ *        text keeps changing
+ */
+constexpr qint64 kLiveSyncPauseMs = 3 * 1000;
+constexpr qint64 kLiveSyncMaxWaitMs = 15 * 1000;
+constexpr qint64 kLiveSyncRetryMs = 30 * 1000;
 const QString kDocumentUuidProperty = QStringLiteral("jsDocumentUuid");
 
 /**
@@ -70,6 +83,28 @@ const QString kSeenModifiedTimeKey = QStringLiteral("seen-modified-time");
 const QString kOfferedHashKey = QStringLiteral("offered-hash");
 const QString kDossierFileIdKey = QStringLiteral("dossier-file-id");
 const QString kDossierHashKey = QStringLiteral("dossier-hash");
+const QString kLiveSyncKey = QStringLiteral("live-sync");
+
+/**
+ * @brief The Docs API is not enabled in the Google Cloud project of the client id
+ */
+bool isDocsApiDisabled(const GoogleDriveError& _error)
+{
+    return _error.type == GoogleDriveError::Type::Forbidden
+        && (_error.reason == QLatin1String("SERVICE_DISABLED")
+            || _error.reason == QLatin1String("accessNotConfigured")
+            || _error.message.contains(QLatin1String("has not been used"))
+            || _error.message.contains(QLatin1String("is disabled")));
+}
+
+/**
+ * @brief The Doc was changed between reading it and sending the changes (writeControl)
+ */
+bool isRevisionConflict(const GoogleDriveError& _error)
+{
+    return _error.httpStatus == 400
+        && _error.message.contains(QLatin1String("revision"), Qt::CaseInsensitive);
+}
 
 void forEachParagraph(const BusinessLayer::TextModelItem* _item,
                       const std::function<void(const BusinessLayer::TextModelTextItem*)>& _action)
@@ -222,6 +257,26 @@ public:
     QByteArray exportDocx(BusinessLayer::ScreenplayTextModel* _model) const;
 
     void push(const QUuid& _documentUuid);
+    enum class InPlaceResult {
+        Updated,
+        /**
+         * @brief The Doc can't be updated in place, the reason is given
+         */
+        NotInPlace,
+        Failed,
+    };
+    using InPlaceCallback
+        = std::function<void(InPlaceResult, const QString& _reason, const GoogleDriveError&)>;
+    QString problemText(BusinessLayer::GoogleDocContent::Problem _problem, bool _isTarget) const;
+    /**
+     * @brief Change only the edited parts of the Doc, so the comments in it keep their place
+     */
+    void updateInPlace(const QString& _fileId, const QByteArray& _content,
+                       const InPlaceCallback& _done, int _attempt = 0);
+    void updateDoc(const QUuid& _documentUuid, const GoogleDriveFile& _file,
+                   const QByteArray& _content);
+    void askToReplace(const QUuid& _documentUuid, const QString& _fileId,
+                      const QByteArray& _content, const QString& _reason);
     void withProjectFolder(const std::function<void(const QString&)>& _action,
                            const std::function<void(const GoogleDriveError&)>& _fail);
     void uploadNew(const QUuid& _documentUuid, const QByteArray& _content);
@@ -249,7 +304,15 @@ public:
     void openInBrowser(const QUuid& _documentUuid);
     void checkForChanges();
     void checkNextDocument(QVector<QUuid> _documents, int _generation);
-    void offerPull(const QUuid& _documentUuid, const QString& _fileName);
+    void offerPull(const QUuid& _documentUuid, const QString& _fileName,
+                   bool _isLiveSyncStopped = false);
+
+    void toggleLiveSync(const QUuid& _documentUuid);
+    void markChanged(const QUuid& _documentUuid);
+    void updateLiveSyncs();
+    void liveSync(const QUuid& _documentUuid);
+    void finishLiveSync(const QUuid& _documentUuid, bool _retry);
+    void stopLiveSync(const QUuid& _documentUuid, const QString& _text);
 
     GoogleDocsManager* q = nullptr;
     QPointer<QWidget> parentWidget;
@@ -257,6 +320,23 @@ public:
     GoogleAuthManager* authManager = nullptr;
     GoogleDriveClient* driveClient = nullptr;
     QTimer changesTimer;
+    QTimer liveSyncTimer;
+    struct LiveSyncState {
+        QPointer<BusinessLayer::AbstractModel> model;
+        QMetaObject::Connection connection;
+        qint64 firstChange = 0;
+        qint64 lastChange = 0;
+        qint64 retryAt = 0;
+    };
+    /**
+     * @brief Documents of the open project with live sync on
+     */
+    QHash<QUuid, LiveSyncState> liveSyncs;
+    bool isLiveSyncRunning = false;
+    /**
+     * @brief Action asked while live sync was running, it runs when live sync ends
+     */
+    std::function<void()> queuedAction;
     std::function<void()> actionAfterSignIn;
     bool isBusy = false;
     bool isCheckingForChanges = false;
@@ -470,7 +550,7 @@ void GoogleDocsManager::Implementation::push(const QUuid& _documentUuid)
             return;
         }
 
-        driveClient->exportFile(fileId, "text/plain", [this, _documentUuid, fileId, content](
+        driveClient->exportFile(fileId, "text/plain", [this, _documentUuid, _file, content](
                                                           const QByteArray& _text,
                                                           const GoogleDriveError& _error) {
             if (_error.isError()) {
@@ -481,7 +561,7 @@ void GoogleDocsManager::Implementation::push(const QUuid& _documentUuid)
 
             const auto lastHash = settingsValue(settingsKey(_documentUuid, kTextHashKey)).toString();
             if (lastHash.isEmpty() || textHash(QString::fromUtf8(_text)) == lastHash) {
-                updateExisting(_documentUuid, fileId, content);
+                updateDoc(_documentUuid, _file, content);
                 return;
             }
 
@@ -496,12 +576,12 @@ void GoogleDocsManager::Implementation::push(const QUuid& _documentUuid)
                 { { cancelButtonId, tr("Cancel"), Dialog::RejectButton },
                   { overwriteButtonId, tr("Overwrite"), Dialog::AcceptCriticalButton },
                   { pullButtonId, tr("Pull first"), Dialog::AcceptButton } },
-                [this, _documentUuid, fileId, content](int _buttonId) {
+                [this, _documentUuid, _file, content](int _buttonId) {
                     if (_buttonId == pullButtonId) {
                         pull(_documentUuid);
                     } else if (_buttonId == overwriteButtonId) {
                         isBusy = true;
-                        updateExisting(_documentUuid, fileId, content);
+                        updateDoc(_documentUuid, _file, content);
                     }
                 });
         });
@@ -592,6 +672,140 @@ void GoogleDocsManager::Implementation::updateExisting(const QUuid& _documentUui
         });
 }
 
+QString GoogleDocsManager::Implementation::problemText(
+    BusinessLayer::GoogleDocContent::Problem _problem, bool _isTarget) const
+{
+    using Problem = BusinessLayer::GoogleDocContent::Problem;
+    switch (_problem) {
+    case Problem::Table: {
+        return _isTarget ? tr("the screenplay has paragraphs side by side.")
+                         : tr("there is a table in the Google Doc.");
+    }
+    case Problem::Object: {
+        return tr("there is a picture, a page break or another object in the Google Doc.");
+    }
+    case Problem::Suggestion: {
+        return tr("there are suggested edits in the Google Doc. Accept or reject them first.");
+    }
+    default: {
+        return tr("the content of the Google Doc can't be read.");
+    }
+    }
+}
+
+void GoogleDocsManager::Implementation::updateInPlace(const QString& _fileId,
+                                                      const QByteArray& _content,
+                                                      const InPlaceCallback& _done, int _attempt)
+{
+    const auto target = BusinessLayer::googleDocContentFromDocx(_content);
+    if (!target.isValid()) {
+        _done(InPlaceResult::NotInPlace, problemText(target.problem, true), {});
+        return;
+    }
+
+    const auto docsApiDisabledText = tr("the Google Docs API is not enabled in the Google Cloud "
+                                        "project of this build.");
+    driveClient->googleDocument(_fileId, [this, _fileId, _content, _done, _attempt, target,
+                                          docsApiDisabledText](const QJsonObject& _document,
+                                                               const GoogleDriveError& _error) {
+        if (_error.isError()) {
+            if (isDocsApiDisabled(_error)) {
+                _done(InPlaceResult::NotInPlace, docsApiDisabledText, _error);
+            } else {
+                _done(InPlaceResult::Failed, {}, _error);
+            }
+            return;
+        }
+
+        const auto current = BusinessLayer::googleDocContentFromJson(_document);
+        if (!current.isValid()) {
+            _done(InPlaceResult::NotInPlace, problemText(current.problem, false), {});
+            return;
+        }
+        const auto update = BusinessLayer::googleDocUpdate(current, target);
+        if (update.isEmpty()) {
+            _done(InPlaceResult::Updated, {}, {});
+            return;
+        }
+
+        //
+        // The changes are made for this revision, Google refuses them when the Doc was changed in
+        // the meantime and they are made again for the new one
+        //
+        QJsonObject body{ { "requests", update.requests } };
+        if (!current.revisionId.isEmpty()) {
+            body.insert("writeControl", QJsonObject{ { "requiredRevisionId", current.revisionId } });
+        }
+        driveClient->updateGoogleDocument(
+            _fileId, body,
+            [this, _fileId, _content, _done, _attempt,
+             docsApiDisabledText](const QJsonObject& _reply, const GoogleDriveError& _error) {
+                Q_UNUSED(_reply)
+                if (!_error.isError()) {
+                    _done(InPlaceResult::Updated, {}, {});
+                } else if (isRevisionConflict(_error) && _attempt < 2) {
+                    updateInPlace(_fileId, _content, _done, _attempt + 1);
+                } else if (isDocsApiDisabled(_error)) {
+                    _done(InPlaceResult::NotInPlace, docsApiDisabledText, _error);
+                } else if (_error.httpStatus == 400) {
+                    _done(InPlaceResult::NotInPlace,
+                          tr("Google refused the changes.") + "\n\n" + _error.message, _error);
+                } else {
+                    _done(InPlaceResult::Failed, {}, _error);
+                }
+            });
+    });
+}
+
+void GoogleDocsManager::Implementation::updateDoc(const QUuid& _documentUuid,
+                                                  const GoogleDriveFile& _file,
+                                                  const QByteArray& _content)
+{
+    updateInPlace(_file.id, _content,
+                  [this, _documentUuid, _file, _content](InPlaceResult _result,
+                                                         const QString& _reason,
+                                                         const GoogleDriveError& _error) {
+                      switch (_result) {
+                      case InPlaceResult::Updated: {
+                          storeSyncState(_documentUuid, _file, true);
+                          break;
+                      }
+                      case InPlaceResult::NotInPlace: {
+                          isBusy = false;
+                          askToReplace(_documentUuid, _file.id, _content, _reason);
+                          break;
+                      }
+                      case InPlaceResult::Failed: {
+                          isBusy = false;
+                          showError(tr("Push to Google Docs"), _error);
+                          break;
+                      }
+                      }
+                  });
+}
+
+void GoogleDocsManager::Implementation::askToReplace(const QUuid& _documentUuid,
+                                                     const QString& _fileId,
+                                                     const QByteArray& _content,
+                                                     const QString& _reason)
+{
+    static constexpr int cancelButtonId = 0;
+    static constexpr int replaceButtonId = 1;
+    ask(tr("Replace the whole Google Doc?"),
+        tr("Jenny Script can't change only the edited parts of the Google Doc: %1\n\nReplace the "
+           "whole Google Doc with the text from the app? The comments in it will lose their place.")
+            .arg(_reason),
+        { { cancelButtonId, tr("Cancel"), Dialog::RejectButton },
+          { replaceButtonId, tr("Replace"), Dialog::AcceptCriticalButton } },
+        [this, _documentUuid, _fileId, _content](int _buttonId) {
+            if (_buttonId != replaceButtonId) {
+                return;
+            }
+            isBusy = true;
+            updateExisting(_documentUuid, _fileId, _content);
+        });
+}
+
 void GoogleDocsManager::Implementation::storeSyncState(const QUuid& _documentUuid,
                                                        const GoogleDriveFile& _file,
                                                        bool _showPushedMessage)
@@ -614,7 +828,7 @@ void GoogleDocsManager::Implementation::storeSyncState(const QUuid& _documentUui
                                  textHash(QString::fromUtf8(_text)));
             }
             if (!_showPushedMessage) {
-                isBusy = false;
+                finishLiveSync(_documentUuid, false);
                 return;
             }
 
@@ -970,15 +1184,21 @@ void GoogleDocsManager::Implementation::checkNextDocument(QVector<QUuid> _docume
 }
 
 void GoogleDocsManager::Implementation::offerPull(const QUuid& _documentUuid,
-                                                  const QString& _fileName)
+                                                  const QString& _fileName,
+                                                  bool _isLiveSyncStopped)
 {
     static constexpr int laterButtonId = 0;
     static constexpr int pullButtonId = 1;
     isPullOffered = true;
     ask(tr("The Google Doc was changed"),
-        tr("Somebody changed the Google Doc \"%1\". Pull the changes into a new draft? The current "
-           "text will not be changed.")
-            .arg(_fileName),
+        _isLiveSyncStopped
+            ? tr("Somebody changed the text of the Google Doc \"%1\". Live sync was turned off so "
+                 "these changes are not overwritten. Pull them into a new draft? The current text "
+                 "will not be changed.")
+                  .arg(_fileName)
+            : tr("Somebody changed the Google Doc \"%1\". Pull the changes into a new draft? The "
+                 "current text will not be changed.")
+                  .arg(_fileName),
         { { laterButtonId, tr("Later"), Dialog::RejectButton },
           { pullButtonId, tr("Pull"), Dialog::AcceptButton } },
         [this, _documentUuid](int _buttonId) {
@@ -991,6 +1211,194 @@ void GoogleDocsManager::Implementation::offerPull(const QUuid& _documentUuid,
                 withSignIn([this, _documentUuid] { pull(_documentUuid); });
             }
         });
+}
+
+void GoogleDocsManager::Implementation::toggleLiveSync(const QUuid& _documentUuid)
+{
+    if (GoogleDocsManager::isLiveSyncOn(_documentUuid)) {
+        setSettingsValue(settingsKey(_documentUuid, kLiveSyncKey), false);
+        return;
+    }
+
+    withSignIn([this, _documentUuid] {
+        setSettingsValue(settingsKey(_documentUuid, kLiveSyncKey), true);
+        if (settingsValue(settingsKey(_documentUuid, kFileIdKey)).toString().isEmpty()) {
+            push(_documentUuid);
+            return;
+        }
+        inform(tr("Live sync with Google Docs"),
+               tr("Live sync is on. A few seconds after you stop typing, the changes go to the "
+                  "Google Doc. Only the changed parts are replaced, so the comments stay in "
+                  "place.\n\nWhen somebody changes the text in the Google Doc, live sync stops and "
+                  "offers to pull the changes, they are not overwritten."));
+    });
+}
+
+void GoogleDocsManager::Implementation::markChanged(const QUuid& _documentUuid)
+{
+    auto& state = liveSyncs[_documentUuid];
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    if (state.firstChange == 0) {
+        state.firstChange = now;
+    }
+    state.lastChange = now;
+}
+
+void GoogleDocsManager::Implementation::updateLiveSyncs()
+{
+    const auto documents = projectManager->screenplayDocuments();
+    for (auto it = liveSyncs.begin(); it != liveSyncs.end();) {
+        if (it->model.isNull() || !documents.contains(it.key())
+            || !GoogleDocsManager::isLiveSyncOn(it.key())) {
+            QObject::disconnect(it->connection);
+            it = liveSyncs.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const auto& documentUuid : documents) {
+        if (liveSyncs.contains(documentUuid) || !GoogleDocsManager::isLiveSyncOn(documentUuid)) {
+            continue;
+        }
+        const auto model = projectManager->modelForDocument(documentUuid);
+        if (model == nullptr) {
+            continue;
+        }
+        LiveSyncState state;
+        state.model = model;
+        state.connection = QObject::connect(model, &BusinessLayer::AbstractModel::contentsChanged,
+                                            q, [this, documentUuid] { markChanged(documentUuid); });
+        liveSyncs.insert(documentUuid, state);
+        //
+        // The text may have been changed while live sync was not watching it
+        //
+        markChanged(documentUuid);
+    }
+
+    if (isBusy || isPullOffered || !authManager->isSignedIn()) {
+        return;
+    }
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    for (auto it = liveSyncs.cbegin(); it != liveSyncs.cend(); ++it) {
+        const auto& state = it.value();
+        if (state.lastChange == 0 || now < state.retryAt) {
+            continue;
+        }
+        if (now - state.lastChange >= kLiveSyncPauseMs
+            || now - state.firstChange >= kLiveSyncMaxWaitMs) {
+            liveSync(it.key());
+            return;
+        }
+    }
+}
+
+void GoogleDocsManager::Implementation::liveSync(const QUuid& _documentUuid)
+{
+    auto& state = liveSyncs[_documentUuid];
+    state.firstChange = 0;
+    state.lastChange = 0;
+
+    const auto fileId = settingsValue(settingsKey(_documentUuid, kFileIdKey)).toString();
+    const auto model = screenplayModel(_documentUuid);
+    if (fileId.isEmpty() || model == nullptr) {
+        return;
+    }
+    const auto content = exportDocx(model);
+    if (content.isEmpty()) {
+        return;
+    }
+
+    //
+    // Errors are not shown, live sync tries again later: nobody pressed a button, and the app may
+    // be offline
+    //
+    isBusy = true;
+    isLiveSyncRunning = true;
+    ++syncGeneration;
+    driveClient->fileMetadata(fileId, [this, _documentUuid, fileId,
+                                       content](const GoogleDriveFile& _file,
+                                                const GoogleDriveError& _error) {
+        if (_error.type == GoogleDriveError::Type::NotFound || (!_error.isError() && _file.trashed)) {
+            finishLiveSync(_documentUuid, false);
+            stopLiveSync(_documentUuid,
+                         tr("The Google Doc of the screenplay was deleted, live sync was turned "
+                            "off. Push the screenplay again to make a new Google Doc."));
+            return;
+        }
+        if (_error.isError()) {
+            finishLiveSync(_documentUuid, true);
+            return;
+        }
+
+        driveClient->exportFile(
+            fileId, "text/plain",
+            [this, _documentUuid, _file, content](const QByteArray& _text,
+                                                  const GoogleDriveError& _error) {
+                if (_error.isError()) {
+                    finishLiveSync(_documentUuid, true);
+                    return;
+                }
+
+                const auto hash = textHash(QString::fromUtf8(_text));
+                const auto lastHash
+                    = settingsValue(settingsKey(_documentUuid, kTextHashKey)).toString();
+                if (!lastHash.isEmpty() && hash != lastHash) {
+                    finishLiveSync(_documentUuid, false);
+                    setSettingsValue(settingsKey(_documentUuid, kLiveSyncKey), false);
+                    setSettingsValue(settingsKey(_documentUuid, kOfferedHashKey), hash);
+                    if (!isPullOffered) {
+                        offerPull(_documentUuid, _file.name, true);
+                    }
+                    return;
+                }
+
+                updateInPlace(
+                    _file.id, content,
+                    [this, _documentUuid, _file](InPlaceResult _result, const QString& _reason,
+                                                 const GoogleDriveError& _error) {
+                        Q_UNUSED(_error)
+                        switch (_result) {
+                        case InPlaceResult::Updated: {
+                            storeSyncState(_documentUuid, _file, false);
+                            break;
+                        }
+                        case InPlaceResult::NotInPlace: {
+                            finishLiveSync(_documentUuid, false);
+                            stopLiveSync(_documentUuid,
+                                         tr("Live sync was turned off: Jenny Script can't change "
+                                            "only the edited parts of the Google Doc \"%1\": %2")
+                                             .arg(_file.name, _reason));
+                            break;
+                        }
+                        case InPlaceResult::Failed: {
+                            finishLiveSync(_documentUuid, true);
+                            break;
+                        }
+                        }
+                    });
+            });
+    });
+}
+
+void GoogleDocsManager::Implementation::finishLiveSync(const QUuid& _documentUuid, bool _retry)
+{
+    isBusy = false;
+    isLiveSyncRunning = false;
+    if (_retry && liveSyncs.contains(_documentUuid)) {
+        markChanged(_documentUuid);
+        liveSyncs[_documentUuid].retryAt = QDateTime::currentMSecsSinceEpoch() + kLiveSyncRetryMs;
+    }
+    if (queuedAction) {
+        const auto action = std::exchange(queuedAction, {});
+        action();
+    }
+}
+
+void GoogleDocsManager::Implementation::stopLiveSync(const QUuid& _documentUuid,
+                                                     const QString& _text)
+{
+    setSettingsValue(settingsKey(_documentUuid, kLiveSyncKey), false);
+    inform(tr("Live sync with Google Docs"), _text);
 }
 
 
@@ -1023,6 +1431,10 @@ GoogleDocsManager::GoogleDocsManager(QObject* _parent, QWidget* _parentWidget,
     d->changesTimer.setInterval(kChangesCheckIntervalMs);
     connect(&d->changesTimer, &QTimer::timeout, this, [this] { d->checkForChanges(); });
     d->changesTimer.start();
+
+    d->liveSyncTimer.setInterval(kLiveSyncTickMs);
+    connect(&d->liveSyncTimer, &QTimer::timeout, this, [this] { d->updateLiveSyncs(); });
+    d->liveSyncTimer.start();
 }
 
 GoogleDocsManager::~GoogleDocsManager() = default;
@@ -1032,9 +1444,18 @@ GoogleAuthManager* GoogleDocsManager::authManager() const
     return d->authManager;
 }
 
+bool GoogleDocsManager::isLiveSyncOn(const QUuid& _documentUuid)
+{
+    return settingsValue(settingsKey(_documentUuid, kLiveSyncKey)).toBool();
+}
+
 void GoogleDocsManager::handleAction(int _action, const QUuid& _documentUuid)
 {
     if (d->isBusy) {
+        if (d->isLiveSyncRunning) {
+            d->queuedAction = [this, _action, _documentUuid] { handleAction(_action, _documentUuid); };
+            return;
+        }
         d->inform(tr("Google Docs"), tr("Previous Google Docs operation is still in progress."));
         return;
     }
@@ -1050,6 +1471,10 @@ void GoogleDocsManager::handleAction(int _action, const QUuid& _documentUuid)
     }
     case OpenInBrowser: {
         d->openInBrowser(_documentUuid);
+        break;
+    }
+    case LiveSync: {
+        d->toggleLiveSync(_documentUuid);
         break;
     }
     default: {

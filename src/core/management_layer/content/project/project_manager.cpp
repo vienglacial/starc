@@ -41,6 +41,9 @@
 #include <interfaces/ui/i_document_view.h>
 #include <management_layer/content/projects/projects_model_project_item.h>
 #include <management_layer/content/projects/projects_model_team_item.h>
+#ifdef GOOGLE_INTEGRATION
+#include <management_layer/content/google/google_docs_manager.h>
+#endif
 #include <management_layer/plugins_builder.h>
 #include <ui/abstract_navigator.h>
 #include <ui/account/collaborators_tool_bar.h>
@@ -685,10 +688,18 @@ QUuid ProjectManager::Implementation::googleDocsDocumentFor(
 QVector<QAction*> ProjectManager::Implementation::googleDocsActions(const QUuid& _documentUuid,
                                                                     bool _canEdit)
 {
+    //
+    // The index of an action is its GoogleDocsManager::Action
+    //
+    const bool isLiveSyncOn = ManagementLayer::GoogleDocsManager::isLiveSyncOn(_documentUuid);
     const QVector<std::pair<QString, QString>> actions = {
         { tr("Push to Google Docs"), u8"\U000F0167" },
         { tr("Pull from Google Docs"), u8"\U000F0162" },
         { tr("Open in Google Docs"), u8"\U000F03CC" },
+        isLiveSyncOn ? std::pair<QString, QString>(tr("Turn off live sync with Google Docs"),
+                                                   u8"\U000F04E8")
+                     : std::pair<QString, QString>(tr("Turn on live sync with Google Docs"),
+                                                   u8"\U000F04E6"),
     };
     QVector<QAction*> result;
     for (int action = 0; action < actions.size(); ++action) {

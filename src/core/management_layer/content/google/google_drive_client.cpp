@@ -21,6 +21,7 @@ namespace {
 
 const QString kFilesUrl = QStringLiteral("https://www.googleapis.com/drive/v3/files");
 const QString kUploadUrl = QStringLiteral("https://www.googleapis.com/upload/drive/v3/files");
+const QString kDocumentsUrl = QStringLiteral("https://docs.googleapis.com/v1/documents");
 const QString kFileFields
     = QStringLiteral("id,name,mimeType,modifiedTime,version,webViewLink,appProperties,trashed");
 constexpr int kTransferTimeoutMs = 60 * 1000;
@@ -91,6 +92,16 @@ GoogleDriveError parseError(int _httpStatus, QNetworkReply::NetworkError _networ
     const auto errors = json.value("errors").toArray();
     if (!errors.isEmpty()) {
         error.reason = errors.first().toObject().value("reason").toString();
+    }
+    //
+    // Google Docs API puts the reason into an ErrorInfo of the details (SERVICE_DISABLED when the
+    // API is not enabled in the Cloud project)
+    //
+    for (const auto& detail : json.value("details").toArray()) {
+        if (!error.reason.isEmpty()) {
+            break;
+        }
+        error.reason = detail.toObject().value("reason").toString();
     }
     if (error.reason.isEmpty()) {
         error.reason = json.value("status").toString();
@@ -507,6 +518,45 @@ void GoogleDriveClient::exportFile(const QString& _fileId, const QString& _mimeT
     request.url = makeUrl(fileUrl(kFilesUrl, _fileId, "/export"),
                           { { "mimeType", _mimeType } });
     request.callback = _callback;
+    d->send(request);
+}
+
+void GoogleDriveClient::googleDocument(const QString& _fileId, const JsonCallback& _callback)
+{
+    Implementation::Request request;
+    request.verb = "GET";
+    request.url = makeUrl(fileUrl(kDocumentsUrl, _fileId),
+                          { { "fields", "revisionId,namedStyles,body" } });
+    request.callback = [_callback](const QByteArray& _response, const GoogleDriveError& _error) {
+        if (_error.isError()) {
+            _callback({}, _error);
+            return;
+        }
+        const auto json = QJsonDocument::fromJson(_response).object();
+        if (!json.value("body").isObject()) {
+            _callback({}, invalidResponse(_response));
+            return;
+        }
+        _callback(json, {});
+    };
+    d->send(request);
+}
+
+void GoogleDriveClient::updateGoogleDocument(const QString& _fileId, const QJsonObject& _body,
+                                             const JsonCallback& _callback)
+{
+    Implementation::Request request;
+    request.verb = "POST";
+    request.url = QUrl(fileUrl(kDocumentsUrl, _fileId, ":batchUpdate"));
+    request.contentType = "application/json; charset=UTF-8";
+    request.body = QJsonDocument(_body).toJson(QJsonDocument::Compact);
+    request.callback = [_callback](const QByteArray& _response, const GoogleDriveError& _error) {
+        if (_error.isError()) {
+            _callback({}, _error);
+            return;
+        }
+        _callback(QJsonDocument::fromJson(_response).object(), {});
+    };
     d->send(request);
 }
 

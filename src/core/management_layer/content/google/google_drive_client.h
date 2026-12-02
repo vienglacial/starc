@@ -54,7 +54,8 @@ struct GoogleDriveError {
 };
 
 /**
- * @brief Thin client for the Google Drive REST API v3
+ * @brief Thin client for the Google Drive REST API v3, and the two Google Docs API v1 methods used
+ *        to update a Doc in place (they accept the drive.file scope too)
  *
  * Every request is authorized with the token from the access token provider. A 401 response
  * triggers the token refresher once and the request is repeated. 429, 5xx, 403 rate limit errors
@@ -130,6 +131,20 @@ public:
      */
     void exportFile(const QString& _fileId, const QString& _mimeType,
                     const DataCallback& _callback);
+
+    using JsonCallback = std::function<void(const QJsonObject&, const GoogleDriveError&)>;
+
+    /**
+     * @brief Google Docs API: the document resource of a Google Doc (documents.get)
+     */
+    void googleDocument(const QString& _fileId, const JsonCallback& _callback);
+
+    /**
+     * @brief Google Docs API: apply requests to a Google Doc (documents.batchUpdate), the body
+     *        holds the requests and the write control
+     */
+    void updateGoogleDocument(const QString& _fileId, const QJsonObject& _body,
+                              const JsonCallback& _callback);
 
     /**
      * @brief Escape a string value for the Drive query language
