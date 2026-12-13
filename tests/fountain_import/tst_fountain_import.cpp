@@ -1,16 +1,24 @@
 #include <business_layer/export/docx_fonts.h>
 #include <business_layer/export/google_doc_sync.h>
 #include <business_layer/export/screenplay/screenplay_dossier.h>
+#include <business_layer/export/screenplay/screenplay_export_options.h>
+#include <business_layer/export/screenplay/screenplay_fountain_exporter.h>
 #include <business_layer/import/fountain_text_normalizer.h>
 #include <business_layer/import/import_options.h>
 #include <business_layer/import/screenplay/screenplay_fountain_importer.h>
 #include <business_layer/import/screenplay/screenplay_google_doc_importer.h>
+#include <business_layer/model/screenplay/screenplay_dictionaries_model.h>
+#include <business_layer/model/screenplay/screenplay_information_model.h>
+#include <business_layer/model/screenplay/text/screenplay_text_model.h>
 #include <business_layer/templates/text_template.h>
+#include <domain/document_object.h>
+#include <domain/objects_builder.h>
 
 #include <QBuffer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -19,6 +27,8 @@
 #include <QtTest>
 #include <qtzip/QtZipReader>
 #include <qtzip/QtZipWriter>
+
+#include <memory>
 
 using BusinessLayer::FountainTextNormalizer;
 
@@ -240,6 +250,60 @@ class FountainImportTest : public QObject
     Q_OBJECT
 
 private slots:
+    void fountainExportWritesSceneNumbers()
+    {
+        //
+        // An imported screenplay as the content of a screenplay document
+        //
+        BusinessLayer::ScreenplayFountainImporter importer;
+        const auto content = importer
+                                 .screenplayText(QString::fromUtf8("\nINT. HOUSE - DAY\n\n"
+                                                                   "Rain.\n\n"
+                                                                   "NỘI. NHÀ - NGÀY\n\n"
+                                                                   "Mưa."))
+                                 .text.toUtf8();
+        std::unique_ptr<Domain::DocumentObject> data(Domain::ObjectsBuilder::createDocument(
+            {}, QUuid::createUuid(), Domain::DocumentObjectType::ScreenplayText, content, {}));
+        BusinessLayer::ScreenplayInformationModel information;
+        BusinessLayer::ScreenplayDictionariesModel dictionaries;
+        BusinessLayer::ScreenplayTextModel model;
+        model.setInformationModel(&information);
+        model.setDictionariesModel(&dictionaries);
+        model.setDocument(data.get());
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        BusinessLayer::ScreenplayExportOptions options;
+        options.filePath = directory.filePath("screenplay.fountain");
+        options.fileFormat = BusinessLayer::ExportFileFormat::Fountain;
+        options.templateId = information.templateId();
+        options.includeTitlePage = false;
+        options.showScenesNumbers = true;
+        const BusinessLayer::ScreenplayFountainExporter fountainExporter;
+        const BusinessLayer::AbstractMarkdownExporter& exporter = fountainExporter;
+        exporter.exportTo(&model, options);
+
+        QFile file(options.filePath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto lines = QString::fromUtf8(file.readAll()).split('\n');
+        //
+        // A heading starting with INT and one Fountain doesn't know, which gets a dot
+        //
+        auto lineOf = [&lines](const QString& _heading) {
+            for (const auto& line : lines) {
+                if (line.contains(_heading)) {
+                    return line.trimmed();
+                }
+            }
+            return QString();
+        };
+        const QRegularExpression first(QString::fromUtf8("^INT\\. HOUSE - DAY #1\\.?#$"));
+        const QRegularExpression second(QString::fromUtf8("^\\.NỘI\\. NHÀ - NGÀY #2\\.?#$"));
+        QVERIFY2(first.match(lineOf("HOUSE")).hasMatch(), qPrintable(lineOf("HOUSE")));
+        QVERIFY2(second.match(lineOf(QString::fromUtf8("NHÀ"))).hasMatch(),
+                 qPrintable(lineOf(QString::fromUtf8("NHÀ"))));
+    }
+
     void docxFontsAreReplacedInRunsAndStyles()
     {
         QByteArray xml(

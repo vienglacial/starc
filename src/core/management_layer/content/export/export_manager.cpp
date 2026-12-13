@@ -360,9 +360,15 @@ void ExportManager::Implementation::exportScreenplay(
     const auto screenplayTextModel = qobject_cast<ScreenplayTextModel*>(_model);
     const auto screenplayInformation = screenplayTextModel->informationModel();
     exportOptions.templateId = screenplayInformation->templateId();
-    exportOptions.showScenesNumbers = screenplayInformation->showSceneNumbers();
-    exportOptions.showScenesNumbersOnLeft = screenplayInformation->showSceneNumbersOnLeft();
-    exportOptions.showScenesNumbersOnRight = screenplayInformation->showSceneNumbersOnRight();
+    //
+    // Jenny Script fork: scene numbers are always exported, like the editor always draws the
+    // number before the heading. The common setting may be saved as off by a project that
+    // overrides it, so it only rules the number on the right.
+    //
+    exportOptions.showScenesNumbers = true;
+    exportOptions.showScenesNumbersOnLeft = true;
+    exportOptions.showScenesNumbersOnRight = screenplayInformation->showSceneNumbers()
+        && screenplayInformation->showSceneNumbersOnRight();
     exportOptions.showDialoguesNumbers = screenplayInformation->showDialoguesNumbers();
     exportOptions.header = screenplayInformation->header();
     exportOptions.printHeaderOnTitlePage = screenplayInformation->printHeaderOnTitlePage();

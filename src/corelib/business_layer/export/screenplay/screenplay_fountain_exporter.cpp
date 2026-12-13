@@ -109,7 +109,10 @@ bool ScreenplayFountainExporter::processBlock(QString& _paragraph, const QTextBl
         for (const QString& heading : sceneHeadingStart) {
             if (_paragraph.startsWith(heading)) {
                 startsWithHeading = true;
-                return true;
+                //
+                // Jenny Script fork: go on to the scene number, upstream returned here
+                //
+                break;
             }
         }
 
