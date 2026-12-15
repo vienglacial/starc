@@ -23207,6 +23207,61 @@ Nếu có người sửa chữ trực tiếp trên Google Doc, app sẽ tắt t�
         </message>
     </context>
     <context>
+        <name>ManagementLayer::McpCard</name>
+        <message>
+            <source>Claude</source>
+            <translation>Claude</translation>
+        </message>
+        <message>
+            <source>Off. Claude can't read or edit your projects.</source>
+            <translation>Đang tắt. Claude không đọc hay sửa được dự án của bạn.</translation>
+        </message>
+        <message>
+            <source>On. Claude Code and Claude Desktop on this computer can read and edit the open project, Ctrl+Z undoes their changes.</source>
+            <translation>Đang bật. Claude Code và Claude Desktop trên máy này đọc và sửa được dự án đang mở. Bấm Ctrl+Z để hoàn tác thay đổi của Claude.</translation>
+        </message>
+        <message>
+            <source>Can't open port %1: %2</source>
+            <translation>Không mở được cổng %1: %2</translation>
+        </message>
+        <message>
+            <source>Turn off</source>
+            <translation>Tắt</translation>
+        </message>
+        <message>
+            <source>Turn on</source>
+            <translation>Bật</translation>
+        </message>
+        <message>
+            <source>Copy command for Claude Code</source>
+            <translation>Chép lệnh cho Claude Code</translation>
+        </message>
+        <message>
+            <source>Add to Claude Desktop</source>
+            <translation>Thêm vào Claude Desktop</translation>
+        </message>
+        <message>
+            <source>Save the Claude Desktop extension</source>
+            <translation>Lưu tiện ích cho Claude Desktop</translation>
+        </message>
+        <message>
+            <source>Claude Desktop extension (*.mcpb)</source>
+            <translation>Tiện ích Claude Desktop (*.mcpb)</translation>
+        </message>
+        <message>
+            <source>Can't save the file: %1</source>
+            <translation>Không lưu được file: %1</translation>
+        </message>
+        <message>
+            <source>Saved. In Claude Desktop click Install. If it didn't open, double-click the file you saved.</source>
+            <translation>Đã lưu. Trong Claude Desktop, bấm Install. Nếu Claude Desktop không tự mở, bấm đúp vào file vừa lưu.</translation>
+        </message>
+        <message>
+            <source>Copied. Paste it in a terminal (PowerShell on Windows, Terminal on Mac), press Enter, then open Claude Code again.</source>
+            <translation>Đã chép lệnh. Dán vào cửa sổ lệnh (PowerShell trên Windows, Terminal trên Mac), nhấn Enter, rồi mở lại Claude Code.</translation>
+        </message>
+    </context>
+    <context>
         <name>ManagementLayer::GoogleAccountCard</name>
         <message>
             <source>Google account</source>

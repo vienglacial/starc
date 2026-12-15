@@ -8,6 +8,7 @@
 namespace BusinessLayer {
 class AbstractModel;
 class ProjectsModelProjectItem;
+class StructureModel;
 class StructureModelItem;
 } // namespace BusinessLayer
 
@@ -247,6 +248,12 @@ public:
                                                           Domain::DocumentObjectType _type) const;
     void addDocumentDraft(const QUuid& _documentUuid, const QString& _name,
                           const QByteArray& _content);
+
+    /**
+     * @brief Jenny Script fork: access to the project for the Claude connection (MCP)
+     */
+    BusinessLayer::StructureModel* projectStructure() const;
+    bool isDocumentInRecycleBin(const QUuid& _documentUuid) const;
 
 signals:
     /**

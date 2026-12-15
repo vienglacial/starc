@@ -7,9 +7,13 @@
 #include <business_layer/import/import_options.h>
 #include <business_layer/import/screenplay/screenplay_fountain_importer.h>
 #include <business_layer/import/screenplay/screenplay_google_doc_importer.h>
+#include <business_layer/mcp/mcp_protocol.h>
+#include <business_layer/mcp/screenplay_mcp_tools.h>
 #include <business_layer/model/screenplay/screenplay_dictionaries_model.h>
 #include <business_layer/model/screenplay/screenplay_information_model.h>
 #include <business_layer/model/screenplay/text/screenplay_text_model.h>
+#include <business_layer/model/simple_text/simple_text_model.h>
+#include <business_layer/model/text/text_model_group_item.h>
 #include <business_layer/templates/text_template.h>
 #include <domain/document_object.h>
 #include <domain/objects_builder.h>
@@ -243,6 +247,65 @@ QByteArray docxOf(const QString& _documentBody, const QString& _styles)
     return buffer.data();
 }
 
+/**
+ * @brief A screenplay model loaded from a Fountain text, as the app loads a document
+ */
+struct ScreenplayFixture {
+    explicit ScreenplayFixture(const QString& _fountain)
+        : document(Domain::ObjectsBuilder::createDocument(
+            {}, QUuid::createUuid(), Domain::DocumentObjectType::ScreenplayText,
+            BusinessLayer::ScreenplayFountainImporter()
+                .screenplayText(QLatin1Char('\n') + _fountain, false)
+                .text.toUtf8(),
+            {}))
+    {
+        model.setInformationModel(&information);
+        model.setDictionariesModel(&dictionaries);
+        model.setDocument(document.get());
+    }
+
+    QStringList sceneTexts() const
+    {
+        QStringList texts;
+        for (const auto scene : BusinessLayer::ScreenplayMcpTools::scenes(&model)) {
+            texts.append(BusinessLayer::ScreenplayMcpTools::sceneToFountain(scene));
+        }
+        return texts;
+    }
+
+    std::unique_ptr<Domain::DocumentObject> document;
+    BusinessLayer::ScreenplayInformationModel information;
+    BusinessLayer::ScreenplayDictionariesModel dictionaries;
+    BusinessLayer::ScreenplayTextModel model;
+};
+
+const char* const kTwoScenes = "NỘI. NHÀ - NGÀY\n\n"
+                               "Mưa rơi.\n\n"
+                               "KHA\n"
+                               "(thì thầm)\n"
+                               "Chào em.\n\n"
+                               "NGOẠI. SÂN - ĐÊM\n\n"
+                               "Mưa rơi.";
+
+BusinessLayer::McpProtocol testProtocol()
+{
+    return BusinessLayer::McpProtocol(
+        "1.0", "secret", BusinessLayer::ScreenplayMcpTools::toolDefinitions(), "Read first.",
+        [](const QString& _name, const QJsonObject& _arguments) {
+            return BusinessLayer::McpToolResult{ _name == "replace_text",
+                                                 _name + ":" + _arguments.value("x").toString() };
+        });
+}
+
+BusinessLayer::McpHttpRequest httpRequest(const QByteArray& _method, const QByteArray& _body,
+                                          const QByteArray& _extraHeaders = {})
+{
+    const QByteArray raw = _method + " /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+        + "Authorization: Bearer secret\r\nContent-Length: " + QByteArray::number(_body.size())
+        + "\r\n" + _extraHeaders + "\r\n" + _body;
+    return BusinessLayer::parseMcpHttpRequest(raw);
+}
+
 } // namespace
 
 class FountainImportTest : public QObject
@@ -250,6 +313,298 @@ class FountainImportTest : public QObject
     Q_OBJECT
 
 private slots:
+    void mcpScreenplayIsReadByScenePosition()
+    {
+        ScreenplayFixture fixture(QString::fromUtf8(kTwoScenes));
+        QCOMPARE(BusinessLayer::ScreenplayMcpTools::scenes(&fixture.model).size(), 2);
+
+        const auto text = BusinessLayer::ScreenplayMcpTools::readScreenplay(&fixture.model, 1, 0);
+        QVERIFY2(text.contains("--- Scene 1"), qPrintable(text));
+        QVERIFY2(text.contains("--- Scene 2"), qPrintable(text));
+        QVERIFY(text.contains(QString::fromUtf8("NỘI. NHÀ - NGÀY")));
+        QVERIFY(text.contains(QString::fromUtf8("KHA\n(thì thầm)\nChào em.")));
+
+        const auto second = BusinessLayer::ScreenplayMcpTools::readScreenplay(&fixture.model, 2, 2);
+        QVERIFY(!second.contains("--- Scene 1"));
+        QVERIFY(second.contains(QString::fromUtf8("NGOẠI. SÂN - ĐÊM")));
+    }
+
+    void mcpSceneFountainImportsBackTheSame()
+    {
+        ScreenplayFixture fixture(QString::fromUtf8(kTwoScenes));
+        const auto before = fixture.sceneTexts();
+        const auto result
+            = BusinessLayer::ScreenplayMcpTools::replaceScenes(&fixture.model, 1, 2,
+                                                               before.join("\n\n"));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        QCOMPARE(fixture.sceneTexts(), before);
+    }
+
+    void mcpReplaceTextKeepsTheRestOfTheScene()
+    {
+        ScreenplayFixture fixture(QString::fromUtf8(kTwoScenes));
+        using BusinessLayer::ScreenplayMcpTools::replaceText;
+
+        auto result = replaceText(&fixture.model, QString::fromUtf8("Mưa rơi."), QString::fromUtf8("Nắng."));
+        QVERIFY(result.isError);
+        QVERIFY2(result.text.contains("2 times"), qPrintable(result.text));
+        QVERIFY(replaceText(&fixture.model, QString::fromUtf8("Tuyết"), QString::fromUtf8("Nắng")).isError);
+        QVERIFY(replaceText(&fixture.model, QString::fromUtf8("Mưa\nrơi"), QString::fromUtf8("Nắng")).isError);
+
+        result = replaceText(&fixture.model, QString::fromUtf8("Mưa"), QString::fromUtf8("Nắng"), 2);
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        result = replaceText(&fixture.model, QString::fromUtf8("Chào"), QString::fromUtf8("Tạm biệt"));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+
+        const auto texts = fixture.sceneTexts();
+        QVERIFY(texts.at(0).contains(QString::fromUtf8("Mưa rơi.")));
+        QVERIFY(texts.at(0).contains(QString::fromUtf8("Tạm biệt em.")));
+        QVERIFY(texts.at(1).contains(QString::fromUtf8("Nắng rơi.")));
+    }
+
+    void mcpReplaceOneSceneKeepsItsLook()
+    {
+        ScreenplayFixture fixture(QString::fromUtf8(kTwoScenes));
+        using namespace BusinessLayer::ScreenplayMcpTools;
+        auto first = scenes(&fixture.model).constFirst();
+        first->setColor(Qt::red);
+        fixture.model.updateItem(first);
+
+        const auto result = replaceScenes(&fixture.model, 1, 1,
+                                          QString::fromUtf8("NỘI. NHÀ - TỐI\n\nGió thổi."));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        const auto after = scenes(&fixture.model);
+        QCOMPARE(after.size(), 2);
+        QCOMPARE(after.constFirst(), first);
+        QCOMPARE(after.constFirst()->color(), QColor(Qt::red));
+        QVERIFY(sceneToFountain(first).contains(QString::fromUtf8("NHÀ - TỐI")));
+        QVERIFY(sceneToFountain(first).contains(QString::fromUtf8("Gió thổi.")));
+        QVERIFY(!sceneToFountain(first).contains("KHA"));
+    }
+
+    void mcpScenesAreInsertedReplacedAndRemoved()
+    {
+        ScreenplayFixture fixture(QString::fromUtf8(kTwoScenes));
+        using namespace BusinessLayer::ScreenplayMcpTools;
+
+        auto result = insertScenes(&fixture.model, 0, QString::fromUtf8("NỘI. XE - SÁNG\n\nXe chạy."));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        result = insertScenes(&fixture.model, 3, QString::fromUtf8("NGOẠI. ĐƯỜNG - ĐÊM\n\nHết."));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        auto texts = fixture.sceneTexts();
+        QCOMPARE(texts.size(), 4);
+        QVERIFY(texts.at(0).contains(QString::fromUtf8("XE - SÁNG")));
+        QVERIFY(texts.at(3).contains(QString::fromUtf8("ĐƯỜNG - ĐÊM")));
+
+        //
+        // Two scenes into three, then removed
+        //
+        result = replaceScenes(&fixture.model, 2, 3,
+                               QString::fromUtf8("NỘI. A - NGÀY\n\nA.\n\nNỘI. B - NGÀY\n\nB.\n\n"
+                                                 "NỘI. C - NGÀY\n\nC."));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        texts = fixture.sceneTexts();
+        QCOMPARE(texts.size(), 5);
+        QVERIFY(texts.at(1).contains(QString::fromUtf8("A - NGÀY")));
+        QVERIFY(texts.at(3).contains(QString::fromUtf8("C - NGÀY")));
+
+        result = replaceScenes(&fixture.model, 2, 4, {});
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        QCOMPARE(fixture.sceneTexts().size(), 2);
+
+        //
+        // What the tools refuse
+        //
+        QVERIFY(replaceScenes(&fixture.model, 1, 2, {}).isError);
+        QVERIFY(replaceScenes(&fixture.model, 2, 3, "INT. X - DAY\n\nX.").isError);
+        QVERIFY(insertScenes(&fixture.model, 0, "Just an action without a heading.").isError);
+        QVERIFY(insertScenes(&fixture.model, 0, "# Act\n\nINT. X - DAY\n\nX.").isError);
+        QCOMPARE(fixture.sceneTexts().size(), 2);
+    }
+
+    void mcpEditIsOneUndoStep()
+    {
+        ScreenplayFixture fixture(QString::fromUtf8(kTwoScenes));
+        QTest::qWait(600);
+        QSignalSpy changes(&fixture.model, &BusinessLayer::AbstractModel::contentsChanged);
+
+        const auto result = BusinessLayer::ScreenplayMcpTools::replaceScenes(
+            &fixture.model, 1, 2,
+            QString::fromUtf8("NỘI. A - NGÀY\n\nA.\n\nNỘI. B - NGÀY\n\nB.\n\nNỘI. C - NGÀY\n\nC."));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        QTRY_COMPARE_WITH_TIMEOUT(changes.size(), 1, 3000);
+        QTest::qWait(600);
+        QCOMPARE(changes.size(), 1);
+    }
+
+    void mcpSynopsisIsPlainText()
+    {
+        std::unique_ptr<Domain::DocumentObject> document(Domain::ObjectsBuilder::createDocument(
+            {}, QUuid::createUuid(), Domain::DocumentObjectType::SimpleText, {}, {}));
+        BusinessLayer::SimpleTextModel model;
+        model.setDocument(document.get());
+
+        BusinessLayer::ScreenplayMcpTools::setPlainText(&model, QString::fromUtf8("Một.\n\nHai."));
+        QCOMPARE(BusinessLayer::ScreenplayMcpTools::plainText(&model),
+                 QString::fromUtf8("Một.\n\nHai."));
+        BusinessLayer::ScreenplayMcpTools::setPlainText(&model, "Ba.");
+        QCOMPARE(BusinessLayer::ScreenplayMcpTools::plainText(&model), QString("Ba."));
+    }
+
+    void mcpProtocolAnswersMessages()
+    {
+        const auto protocol = testProtocol();
+
+        auto reply = protocol.handleMessage(
+            { { "jsonrpc", "2.0" },
+              { "id", 1 },
+              { "method", "initialize" },
+              { "params", QJsonObject{ { "protocolVersion", "2025-06-18" } } } });
+        auto result = reply.value("result").toObject();
+        QCOMPARE(reply.value("id").toInt(), 1);
+        QCOMPARE(result.value("protocolVersion").toString(), QString("2025-06-18"));
+        QVERIFY(result.value("capabilities").toObject().contains("tools"));
+        QCOMPARE(result.value("serverInfo").toObject().value("name").toString(),
+                 QString("jenny-script"));
+        QCOMPARE(result.value("instructions").toString(), QString("Read first."));
+        QCOMPARE(BusinessLayer::McpProtocol::negotiatedVersion("1999-01-01"),
+                 QString("2025-11-25"));
+
+        QVERIFY(protocol.handleMessage({ { "jsonrpc", "2.0" }, { "method", "notifications/initialized" } })
+                    .isEmpty());
+
+        reply = protocol.handleMessage({ { "jsonrpc", "2.0" }, { "id", "a" }, { "method", "tools/list" } });
+        const auto tools = reply.value("result").toObject().value("tools").toArray();
+        QCOMPARE(tools.size(), 12);
+        for (const auto& tool : tools) {
+            const auto object = tool.toObject();
+            QVERIFY(!object.value("name").toString().isEmpty());
+            QCOMPARE(object.value("inputSchema").toObject().value("type").toString(),
+                     QString("object"));
+        }
+
+        reply = protocol.handleMessage(
+            { { "jsonrpc", "2.0" },
+              { "id", 2 },
+              { "method", "tools/call" },
+              { "params", QJsonObject{ { "name", "replace_text" },
+                                       { "arguments", QJsonObject{ { "x", "y" } } } } } });
+        result = reply.value("result").toObject();
+        QCOMPARE(result.value("isError").toBool(), true);
+        QCOMPARE(result.value("content").toArray().at(0).toObject().value("text").toString(),
+                 QString("replace_text:y"));
+
+        reply = protocol.handleMessage(
+            { { "jsonrpc", "2.0" },
+              { "id", 3 },
+              { "method", "tools/call" },
+              { "params", QJsonObject{ { "name", "format_disk" } } } });
+        QCOMPARE(reply.value("error").toObject().value("code").toInt(), -32602);
+        reply = protocol.handleMessage({ { "jsonrpc", "2.0" }, { "id", 4 }, { "method", "resources/list" } });
+        QCOMPARE(reply.value("error").toObject().value("code").toInt(), -32601);
+    }
+
+    void mcpHttpRequestsAreChecked()
+    {
+        const auto protocol = testProtocol();
+        const QByteArray ping = R"({"jsonrpc":"2.0","id":7,"method":"ping"})";
+
+        auto response = protocol.handleHttp(httpRequest("POST", ping));
+        QCOMPARE(response.status, 200);
+        QCOMPARE(response.contentType, QByteArray("application/json"));
+        QCOMPARE(QJsonDocument::fromJson(response.body).object().value("id").toInt(), 7);
+
+        const QByteArray notification = R"({"jsonrpc":"2.0","method":"notifications/initialized"})";
+        QCOMPARE(protocol.handleHttp(httpRequest("POST", notification)).status, 202);
+        QCOMPARE(protocol.handleHttp(httpRequest("GET", {})).status, 405);
+        QCOMPARE(protocol.handleHttp(httpRequest("POST", "not json")).status, 400);
+        QCOMPARE(protocol.handleHttp(httpRequest("POST", ping, "Origin: https://evil.example\r\n"))
+                     .status,
+                 403);
+        QCOMPARE(protocol.handleHttp(httpRequest("POST", ping, "Origin: http://localhost:3000\r\n"))
+                     .status,
+                 200);
+
+        auto withoutToken = httpRequest("POST", ping);
+        withoutToken.headers.remove("authorization");
+        QCOMPARE(protocol.handleHttp(withoutToken).status, 401);
+        auto wrongToken = httpRequest("POST", ping);
+        wrongToken.headers["authorization"] = "Bearer guess";
+        QCOMPARE(protocol.handleHttp(wrongToken).status, 401);
+        auto otherPath = httpRequest("POST", ping);
+        otherPath.path = "/";
+        QCOMPARE(protocol.handleHttp(otherPath).status, 404);
+
+        const auto bytes = response.toBytes();
+        QVERIFY(bytes.startsWith("HTTP/1.1 200 OK\r\n"));
+        QVERIFY(bytes.contains("Content-Length: " + QByteArray::number(response.body.size())));
+    }
+
+    void mcpHttpRequestsAreSplitFromTheStream()
+    {
+        const QByteArray first = "POST /mcp?x=1 HTTP/1.1\r\nContent-Length: 2\r\n"
+                                 "Authorization: Bearer t\r\n\r\n{}";
+        const QByteArray second = "GET /mcp HTTP/1.1\r\n\r\n";
+
+        auto request = BusinessLayer::parseMcpHttpRequest(first.left(10));
+        QCOMPARE(request.state, BusinessLayer::McpHttpRequest::State::Incomplete);
+        request = BusinessLayer::parseMcpHttpRequest(first.left(first.size() - 1));
+        QCOMPARE(request.state, BusinessLayer::McpHttpRequest::State::Incomplete);
+
+        request = BusinessLayer::parseMcpHttpRequest(first + second);
+        QCOMPARE(request.state, BusinessLayer::McpHttpRequest::State::Complete);
+        QCOMPARE(request.method, QByteArray("POST"));
+        QCOMPARE(request.path, QByteArray("/mcp"));
+        QCOMPARE(request.body, QByteArray("{}"));
+        QCOMPARE(request.headers.value("authorization"), QByteArray("Bearer t"));
+        QCOMPARE(request.size, first.size());
+
+        request = BusinessLayer::parseMcpHttpRequest((first + second).mid(request.size));
+        QCOMPARE(request.state, BusinessLayer::McpHttpRequest::State::Complete);
+        QCOMPARE(request.method, QByteArray("GET"));
+
+        QCOMPARE(BusinessLayer::parseMcpHttpRequest("hello\r\n\r\n").state,
+                 BusinessLayer::McpHttpRequest::State::Bad);
+        QCOMPARE(BusinessLayer::parseMcpHttpRequest(
+                     "POST /mcp HTTP/1.1\r\nContent-Length: 999999999\r\n\r\n")
+                     .state,
+                 BusinessLayer::McpHttpRequest::State::Bad);
+        QCOMPARE(BusinessLayer::parseMcpHttpRequest(
+                     "POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")
+                     .state,
+                 BusinessLayer::McpHttpRequest::State::Bad);
+    }
+
+    void mcpClaudeSetupCarriesTheToken()
+    {
+        QCOMPARE(BusinessLayer::claudeCodeCommand(47813, "abc"),
+                 QString("claude mcp add --transport http --scope user jenny-script "
+                         "http://127.0.0.1:47813/mcp --header \"Authorization: Bearer abc\""));
+
+        auto bundle = BusinessLayer::claudeDesktopBundle(
+            "0.8.4-jenny.12", 47813, "abc", BusinessLayer::ScreenplayMcpTools::toolDefinitions());
+        QBuffer buffer(&bundle);
+        buffer.open(QIODevice::ReadOnly);
+        QtZipReader zip(&buffer);
+        const auto manifest = QJsonDocument::fromJson(zip.fileData("manifest.json")).object();
+        QCOMPARE(manifest.value("manifest_version").toString(), QString("0.3"));
+        QCOMPARE(manifest.value("version").toString(), QString("0.8.4-jenny.12"));
+        const auto config = manifest.value("server").toObject().value("mcp_config").toObject();
+        QCOMPARE(config.value("command").toString(), QString("node"));
+        QCOMPARE(config.value("args").toArray().at(0).toString(),
+                 QString("${__dirname}/server/index.js"));
+        QCOMPARE(config.value("env").toObject().value("JENNY_SCRIPT_TOKEN").toString(),
+                 QString("abc"));
+        QCOMPARE(manifest.value("tools").toArray().size(), 12);
+
+        const auto script = QString::fromUtf8(zip.fileData("server/index.js"));
+        QVERIFY(script.contains("const TOOLS = [{"));
+        QVERIFY(script.contains("'47813'"));
+        QVERIFY(!script.contains("%TOOLS%"));
+        QVERIFY(!script.contains("%PORT%"));
+    }
+
+
     void fountainExportWritesSceneNumbers()
     {
         //

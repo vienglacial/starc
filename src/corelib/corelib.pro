@@ -244,6 +244,8 @@ SOURCES += \
     business_layer/export/novel/novel_pdf_exporter.cpp \
     business_layer/export/docx_fonts.cpp \
     business_layer/export/google_doc_sync.cpp \
+    business_layer/mcp/mcp_protocol.cpp \
+    business_layer/mcp/screenplay_mcp_tools.cpp \
     business_layer/export/screenplay/screenplay_docx_exporter.cpp \
     business_layer/export/screenplay/screenplay_dossier.cpp \
     business_layer/export/screenplay/screenplay_exporter.cpp \
@@ -625,6 +627,8 @@ HEADERS += \
     business_layer/export/novel/novel_pdf_exporter.h \
     business_layer/export/docx_fonts.h \
     business_layer/export/google_doc_sync.h \
+    business_layer/mcp/mcp_protocol.h \
+    business_layer/mcp/screenplay_mcp_tools.h \
     business_layer/export/screenplay/screenplay_docx_exporter.h \
     business_layer/export/screenplay/screenplay_dossier.h \
     business_layer/export/screenplay/screenplay_export_options.h \

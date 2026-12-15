@@ -5534,6 +5534,17 @@ void ProjectManager::addDocumentDraft(const QUuid& _documentUuid, const QString&
     }
 }
 
+BusinessLayer::StructureModel* ProjectManager::projectStructure() const
+{
+    return d->projectStructureModel;
+}
+
+bool ProjectManager::isDocumentInRecycleBin(const QUuid& _documentUuid) const
+{
+    const auto item = d->projectStructureModel->itemForUuid(_documentUuid);
+    return item == nullptr || d->isInsideRecycleBin(item);
+}
+
 bool ProjectManager::event(QEvent* _event)
 {
     switch (static_cast<int>(_event->type())) {

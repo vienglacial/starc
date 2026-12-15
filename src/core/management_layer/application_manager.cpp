@@ -23,6 +23,9 @@
 #ifdef CLOUD_SERVICE_MANAGER
 #include <cloud/cloud_service_manager.h>
 #endif
+#include "content/mcp/mcp_card.h"
+#include "content/mcp/mcp_server.h"
+#include <ui/settings/settings_view.h>
 #ifdef GOOGLE_INTEGRATION
 #include "content/google/google_account_card.h"
 #include "content/google/google_auth_manager.h"
@@ -440,6 +443,10 @@ public:
     QScopedPointer<SettingsManager> settingsManager;
     QScopedPointer<WritingSessionManager> writingSessionManager;
     QScopedPointer<NotificationsManager> notificationsManager;
+    //
+    // Jenny Script fork: Claude connection (MCP), after the project manager it works with
+    //
+    QScopedPointer<McpServer> mcpServer;
 #ifdef GOOGLE_INTEGRATION
     QScopedPointer<GoogleDocsManager> googleDocsManager;
 #endif
@@ -496,6 +503,7 @@ ApplicationManager::Implementation::Implementation(ApplicationManager* _q)
           new SettingsManager(nullptr, applicationView, pluginsBuilder, shortcutsManager.data()))
     , writingSessionManager(new WritingSessionManager(nullptr, applicationView->view()))
     , notificationsManager(new NotificationsManager)
+    , mcpServer(new McpServer(projectManager.data()))
 #ifdef GOOGLE_INTEGRATION
     , googleDocsManager(new GoogleDocsManager(nullptr, applicationView, projectManager.data()))
 #endif
@@ -3422,6 +3430,13 @@ void ApplicationManager::initConnections()
         settingsView->addCardOnTop(new GoogleAccountCard(googleAuthManager));
     }
 #endif
+    //
+    // Jenny Script fork: the Claude connection card in the settings
+    //
+    if (auto settingsView = qobject_cast<Ui::SettingsView*>(d->settingsManager->view());
+        settingsView != nullptr) {
+        settingsView->addCardOnTop(new McpCard(d->mcpServer.data()));
+    }
     connect(d->projectManager.data(), &ProjectManager::importRequested, d->importManager.data(),
             &ImportManager::import);
     connect(d->projectManager.data(), &ProjectManager::importFileRequested, d->importManager.data(),
