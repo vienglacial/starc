@@ -133,6 +133,7 @@ Claude Code (VS Code) và Claude Desktop đọc và sửa project đang mở tro
 - App mở một MCP server (Streamable HTTP, chỉ trả JSON, không SSE) ở `127.0.0.1:47813/mcp`. Mọi request phải có `Authorization: Bearer <token>`; token ngẫu nhiên lưu trong cài đặt (`project/claude-mcp/token`). Request có `Origin` không phải localhost thì bị chặn.
 - Claude Code: thẻ "Claude" trong Cài đặt chép lệnh `claude mcp add --transport http …`. Claude Desktop: thẻ lưu file `Jenny Script.mcpb` (script Node nhỏ chuyển stdio ↔ HTTP; app tắt thì vẫn liệt kê tool và báo Claude nhờ người viết mở app).
 - 12 tool: `get_project`, `read_screenplay`, `replace_text`, `replace_scenes`, `insert_scenes`, `set_logline`, `read_synopsis`, `set_synopsis`, `read_character`, `save_character`, `read_location`, `save_location`. Cảnh đánh theo vị trí (từ 1), không theo số cảnh.
+- Bản lưu tự động: ngay trước khi Claude sửa kịch bản hoặc synopsis, app chụp tài liệu thành một bản nháp tên "Trước khi Claude sửa dd/MM HH:mm" (màu cam). Tối đa một bản mỗi 20 phút cho mỗi tài liệu, chỉ giữ 10 bản mới nhất; bản đang mở thì không xóa. Dùng tính năng bản nháp có sẵn, không đổi schema.
 - Hồ sơ nhân vật và bối cảnh Claude sửa được lưu trong project, nhưng chưa xem được trong app vì plugin của chúng là private (Phase 5).
 - Code: `src/corelib/business_layer/mcp/`, `src/core/management_layer/content/mcp/`; test trong `tests/fountain_import`.
 

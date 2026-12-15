@@ -23207,6 +23207,13 @@ Nếu có người sửa chữ trực tiếp trên Google Doc, app sẽ tắt t�
         </message>
     </context>
     <context>
+        <name>ManagementLayer::McpServer</name>
+        <message>
+            <source>Before Claude %1</source>
+            <translation>Trước khi Claude sửa %1</translation>
+        </message>
+    </context>
+    <context>
         <name>ManagementLayer::McpCard</name>
         <message>
             <source>Claude</source>

@@ -125,6 +125,6 @@ Keep this list up to date: these are the files to check when merging upstream.
 | `src/core/ui/about_application_dialog.cpp` | fork notice with the source links; the invitation to contact the upstream team is hidden; the version links to the fork releases |
 | `src/corelib/ui/widgets/scroll_bar/scroll_bar.cpp` | overlay scroll bar is resized before it is moved, so it stays at the edge and can be dragged (upstream bug candidate) |
 | `src/corelib/corelib.pro`, `src/core/core.pro` | Claude connection (MCP): `business_layer/mcp/mcp_protocol.{h,cpp}`, `business_layer/mcp/screenplay_mcp_tools.{h,cpp}` registered; `include(management_layer/content/mcp/mcp.pri)` |
-| `src/core/management_layer/content/project/project_manager.{h,cpp}` | `projectStructure()` and `isDocumentInRecycleBin()` for the Claude connection |
+| `src/core/management_layer/content/project/project_manager.{h,cpp}` | `projectStructure()`, `isDocumentInRecycleBin()`, `addDocumentDraft()` with a color and `removeDocumentDraft()` for the Claude connection (snapshots before Claude edits); draft tabs are refreshed only for the document shown |
 | `src/core/management_layer/application_manager.cpp` | `McpServer` created after the project manager; `McpCard` added on top of the settings |
 | `src/core/translations/translation_vi.ts` | context `ManagementLayer::McpCard` (Claude card in the settings) |

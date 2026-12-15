@@ -5,6 +5,8 @@
 #include <QObject>
 
 
+class QColor;
+
 namespace BusinessLayer {
 class AbstractModel;
 class ProjectsModelProjectItem;
@@ -254,6 +256,12 @@ public:
      */
     BusinessLayer::StructureModel* projectStructure() const;
     bool isDocumentInRecycleBin(const QUuid& _documentUuid) const;
+    void addDocumentDraft(const QUuid& _documentUuid, const QString& _name,
+                          const QByteArray& _content, const QColor& _color);
+    /**
+     * @brief Remove a draft of a document, unless it is loaded (open now or earlier this session)
+     */
+    bool removeDocumentDraft(const QUuid& _documentUuid, const QUuid& _draftUuid);
 
 signals:
     /**

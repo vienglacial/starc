@@ -5519,18 +5519,32 @@ QVector<QUuid> ProjectManager::screenplayDocuments() const
 void ProjectManager::addDocumentDraft(const QUuid& _documentUuid, const QString& _name,
                                       const QByteArray& _content)
 {
+    const QColor googleBlue("#4285f4");
+    addDocumentDraft(_documentUuid, _name, _content, googleBlue);
+}
+
+void ProjectManager::addDocumentDraft(const QUuid& _documentUuid, const QString& _name,
+                                      const QByteArray& _content, const QColor& _color)
+{
     auto item = d->projectStructureModel->itemForUuid(_documentUuid);
     if (item == nullptr) {
         return;
     }
 
-    const QColor googleBlue("#4285f4");
     const auto readOnly = false;
     const auto comparison = false;
-    d->projectStructureModel->addItemDraft(item, _name, googleBlue, readOnly, _content,
-                                           comparison);
+    d->projectStructureModel->addItemDraft(item, _name, _color, readOnly, _content, comparison);
+
+    //
+    // Tabs of the drafts belong to the document shown, which may be another one
+    //
     if (d->view.active != nullptr) {
-        d->view.active->setDocumentDrafts(item);
+        const auto shownItem = d->aliasedItemForIndex(d->view.activeIndex);
+        if (shownItem == item) {
+            d->view.active->setDocumentDrafts(item);
+        } else if (shownItem != nullptr) {
+            d->view.active->setDraftsVisible(!shownItem->drafts().isEmpty());
+        }
     }
 }
 
@@ -5543,6 +5557,54 @@ bool ProjectManager::isDocumentInRecycleBin(const QUuid& _documentUuid) const
 {
     const auto item = d->projectStructureModel->itemForUuid(_documentUuid);
     return item == nullptr || d->isInsideRecycleBin(item);
+}
+
+bool ProjectManager::removeDocumentDraft(const QUuid& _documentUuid, const QUuid& _draftUuid)
+{
+    auto item = d->projectStructureModel->itemForUuid(_documentUuid);
+    if (item == nullptr) {
+        return false;
+    }
+
+    int draftIndex = -1;
+    for (int index = 0; index < item->drafts().size(); ++index) {
+        if (item->drafts().at(index)->uuid() == _draftUuid) {
+            draftIndex = index;
+            break;
+        }
+    }
+    if (draftIndex < 0) {
+        return false;
+    }
+
+    //
+    // A loaded draft may be shown in one of the views, it stays
+    //
+    for (const auto model : d->modelsFacade.loadedModels()) {
+        if (model->document() != nullptr && model->document()->uuid() == _draftUuid) {
+            return false;
+        }
+    }
+
+    auto document = DataStorageLayer::StorageFacade::documentStorage()->document(_draftUuid);
+    if (document != nullptr) {
+        DataStorageLayer::StorageFacade::documentStorage()->removeDocument(document);
+    }
+    d->projectStructureModel->removeItemDraft(item, draftIndex);
+
+    //
+    // Tabs of the drafts, as in removeDraft()
+    //
+    if (d->view.active != nullptr && d->aliasedItemForIndex(d->view.activeIndex) == item) {
+        const int currentDraftIndex = d->view.active->currentDraft();
+        d->view.active->setDocumentDrafts(item);
+        if (currentDraftIndex - 1 > draftIndex) {
+            d->view.active->setCurrentDraft(currentDraftIndex - 1);
+        }
+    }
+
+    emit documentRemoved(_draftUuid);
+    return true;
 }
 
 bool ProjectManager::event(QEvent* _event)

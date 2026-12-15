@@ -17,6 +17,8 @@
 #include <data_layer/storage/storage_facade.h>
 #include <domain/document_object.h>
 
+#include <QColor>
+#include <QDateTime>
 #include <QHash>
 #include <QHostAddress>
 #include <QJsonDocument>
@@ -46,6 +48,14 @@ constexpr int kDefaultPort = 47813;
  * @brief A socket buffer that grows past this is dropped
  */
 constexpr int kMaxBufferSize = 17 * 1024 * 1024;
+
+/**
+ * @brief Snapshots taken before Claude edits a document: at most one per 20 minutes of editing,
+ *        the last ten are kept
+ */
+constexpr qint64 kSnapshotIntervalSeconds = 20 * 60;
+constexpr int kMaxSnapshots = 10;
+const QColor kSnapshotColor(QStringLiteral("#d97757"));
 
 McpToolResult error(const QString& _text)
 {
@@ -85,6 +95,11 @@ public:
     BusinessLayer::ScreenplayTextModel* screenplay(const QJsonObject& _arguments,
                                                    bool _forEditing, QString* _error) const;
 
+    /**
+     * @brief Save the document as a draft before Claude changes it
+     */
+    void snapshotBeforeEdit(BusinessLayer::AbstractModel* _model);
+
     McpToolResult getProject() const;
     McpToolResult saveCharacter(const QJsonObject& _arguments);
     McpToolResult saveLocation(const QJsonObject& _arguments);
@@ -95,6 +110,7 @@ public:
     QHash<QTcpSocket*, QByteArray> buffers;
     QString errorString;
     mutable QString cachedToken;
+    QHash<QUuid, QDateTime> lastSnapshots;
 };
 
 McpServer::Implementation::Implementation(McpServer* _q, ProjectManager* _projectManager)
@@ -293,6 +309,48 @@ BusinessLayer::ScreenplayTextModel* McpServer::Implementation::screenplay(
     return model;
 }
 
+void McpServer::Implementation::snapshotBeforeEdit(BusinessLayer::AbstractModel* _model)
+{
+    if (_model == nullptr || _model->document() == nullptr) {
+        return;
+    }
+
+    const auto documentUuid = _model->document()->uuid();
+    const auto now = QDateTime::currentDateTime();
+    if (const auto last = lastSnapshots.value(documentUuid);
+        last.isValid() && last.secsTo(now) < kSnapshotIntervalSeconds) {
+        return;
+    }
+
+    const auto item = projectManager->projectStructure()->itemForUuid(documentUuid);
+    if (item == nullptr) {
+        return;
+    }
+
+    //
+    // Pending changes of the writer go into the snapshot (and into their own undo step)
+    //
+    _model->saveChanges();
+    const auto name
+        = McpServer::tr("Before Claude %1").arg(now.toString(QStringLiteral("dd/MM HH:mm")));
+    projectManager->addDocumentDraft(documentUuid, name, _model->document()->content(),
+                                     kSnapshotColor);
+    lastSnapshots.insert(documentUuid, now);
+
+    //
+    // New drafts come first, so the oldest snapshots are at the end
+    //
+    QVector<QUuid> snapshots;
+    for (const auto draft : item->drafts()) {
+        if (!draft->isComparison() && draft->color().rgb() == kSnapshotColor.rgb()) {
+            snapshots.append(draft->uuid());
+        }
+    }
+    for (int index = snapshots.size() - 1; index >= kMaxSnapshots; --index) {
+        projectManager->removeDocumentDraft(documentUuid, snapshots.at(index));
+    }
+}
+
 McpToolResult McpServer::Implementation::getProject() const
 {
     QJsonArray screenplays;
@@ -485,6 +543,13 @@ McpToolResult McpServer::Implementation::callTool(const QString& _name,
     const auto model = screenplay(_arguments, !isReadOnly, &screenplayError);
     if (model == nullptr) {
         return error(screenplayError);
+    }
+
+    if (_name == QLatin1String("replace_text") || _name == QLatin1String("replace_scenes")
+        || _name == QLatin1String("insert_scenes")) {
+        snapshotBeforeEdit(model);
+    } else if (_name == QLatin1String("set_synopsis")) {
+        snapshotBeforeEdit(model->synopsisModel());
     }
 
     McpToolResult result;
