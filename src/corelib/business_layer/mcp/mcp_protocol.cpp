@@ -266,7 +266,7 @@ McpHttpResponse McpProtocol::handleHttp(const McpHttpRequest& _request) const
 
     if (_request.method != "POST") {
         auto response = jsonResponse(405, { { "error", "Only POST is supported" } });
-        response.headers.append({ "Allow", "POST" });
+        response.headers.append(qMakePair(QByteArray("Allow"), QByteArray("POST")));
         return response;
     }
 
