@@ -164,7 +164,7 @@ Claude Code (VS Code) và Claude Desktop đọc và sửa project đang mở tro
 | 3 Realtime | tạm hoãn | | |
 | 4 Tiếng Việt | đang làm (chen trước Phase 0 theo yêu cầu) | `phase-4-vietnamese` | dịch đủ 4.129 chuỗi bằng AI, chờ build CI và team rà thuật ngữ |
 | 5 Plugin | tùy chọn | | |
-| 6 Claude (MCP) | đang làm: code xong, chờ CI | `phase-6-claude-mcp` | Claude Code + Claude Desktop đọc/sửa kịch bản, logline, synopsis, nhân vật, bối cảnh |
+| 6 Claude (MCP) | CI xanh (Windows, Linux + test 11 mcp), chờ test tay | `phase-6-claude-mcp` | Claude Code + Claude Desktop đọc/sửa kịch bản, logline, synopsis, nhân vật, bối cảnh |
 
 **Nhật ký** (mới nhất ở trên cùng). Mỗi dòng ghi: `dd/mm/yyyy — đã làm gì — việc tiếp theo`
 - 15/12/2026 — Phase 6 (branch `phase-6-claude-mcp`, tách từ `phase-1-gdocs`): kết nối Claude qua MCP, xem mục 9b. Có 11 test mới trong `tests/fountain_import` (đọc theo vị trí cảnh, Fountain nhập lại y nguyên, `replace_text` giữ định dạng, thay một cảnh giữ màu, chèn/thay/xóa cảnh, một lần sửa = một bước undo, synopsis, giao thức JSON-RPC, kiểm tra HTTP/token/Origin, tách request, gói `.mcpb`). Chưa build: máy dev không có trình biên dịch. — Việc tiếp theo: đẩy branch để CI build và chạy test, rồi Kha test tay với Claude Code và Claude Desktop.
