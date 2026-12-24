@@ -340,6 +340,58 @@ private slots:
         QCOMPARE(fixture.sceneTexts(), before);
     }
 
+    void mcpSceneEndingWithATransitionImportsBackTheSame()
+    {
+        ScreenplayFixture fixture(QString::fromUtf8("INT. NHÀ - NGÀY\n\n"
+                                                    "KHA\n"
+                                                    "Chào em.\n\n"
+                                                    "CUT TO:\n\n"
+                                                    "EXT. SÂN - ĐÊM\n\n"
+                                                    "!CUT TO:\n\n"
+                                                    "Mưa rơi.\n\n"
+                                                    "CUT TO:\n"));
+        using BusinessLayer::ScreenplayMcpTools::replaceScenes;
+        const auto before = fixture.sceneTexts();
+        QCOMPARE(before.size(), 2);
+        for (const auto& text : before) {
+            QVERIFY2(text.endsWith("\n\nCUT TO:"), qPrintable(text));
+        }
+
+        //
+        // One by one, then both at once
+        //
+        for (int position = 1; position <= before.size(); ++position) {
+            const auto result
+                = replaceScenes(&fixture.model, position, position, before.at(position - 1));
+            QVERIFY2(!result.isError, qPrintable(result.text));
+        }
+        QCOMPARE(fixture.sceneTexts(), before);
+        const auto result = replaceScenes(&fixture.model, 1, 2, before.join("\n\n"));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        QCOMPARE(fixture.sceneTexts(), before);
+    }
+
+    void mcpLastLineOfInsertedScenesKeepsItsType()
+    {
+        ScreenplayFixture fixture(QString::fromUtf8(kTwoScenes));
+        using BusinessLayer::ScreenplayMcpTools::insertScenes;
+
+        auto result = insertScenes(&fixture.model, 2,
+                                   QString::fromUtf8("NỘI. XE - SÁNG\n\nXe chạy.\n\nCUT TO:"));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        QCOMPARE(fixture.sceneTexts().last(),
+                 QString::fromUtf8(".NỘI. XE - SÁNG\n\nXe chạy.\n\nCUT TO:"));
+
+        //
+        // A heading without text under it is still a scene
+        //
+        const QStringList headings
+            = { QString::fromUtf8("INT. BẾP - NGÀY"), QString::fromUtf8("EXT. VƯỜN - NGÀY") };
+        result = insertScenes(&fixture.model, 3, headings.join("\n\n"));
+        QVERIFY2(!result.isError, qPrintable(result.text));
+        QCOMPARE(fixture.sceneTexts().mid(3), headings);
+    }
+
     void mcpReplaceTextKeepsTheRestOfTheScene()
     {
         ScreenplayFixture fixture(QString::fromUtf8(kTwoScenes));
@@ -1245,6 +1297,29 @@ private slots:
         QVERIFY(textsOf(result, "parenthetical").constFirst().contains("thì thầm"));
         QVERIFY(textsOf(result, "action").contains("Rừng thông đen kịt. Hai đốm đèn pha bò lên dốc."));
         QVERIFY(textsOf(result, "action").contains("..Ừ."));
+    }
+
+    void transitionOnTheLastLineIsRecognized()
+    {
+        //
+        // Pasted and auto formatted text has no line break at the end
+        //
+        const auto text = QString::fromUtf8("INT. NHÀ - NGÀY\n"
+                                            "Mưa rơi.\n"
+                                            "CUT TO:\n"
+                                            "EXT. SÂN - ĐÊM\n"
+                                            "KHA\n"
+                                            "Chào em.\n"
+                                            "SMASH CUT TO:");
+        const auto result = import(FountainTextNormalizer::formatPlainText(text));
+        QCOMPARE(textsOf(result, "transition"), QStringList({ "CUT TO:", "SMASH CUT TO:" }));
+        QCOMPARE(textsOf(result, "action"), QStringList({ QString::fromUtf8("Mưa rơi.") }));
+        QCOMPARE(textsOf(result, "dialogue"), QStringList({ QString::fromUtf8("Chào em.") }));
+
+        //
+        // A pasted word that only starts like a heading is not a new scene
+        //
+        QCOMPARE(import("INTERNET"), QVector<Paragraph>({ { "action", "INTERNET" } }));
     }
 };
 

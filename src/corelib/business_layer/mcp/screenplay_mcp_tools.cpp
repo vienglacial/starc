@@ -5,6 +5,7 @@
 #include <business_layer/model/screenplay/screenplay_information_model.h>
 #include <business_layer/model/screenplay/text/screenplay_text_model.h>
 #include <business_layer/model/simple_text/simple_text_model.h>
+#include <business_layer/model/text/text_model_folder_item.h>
 #include <business_layer/model/text/text_model_group_item.h>
 #include <business_layer/model/text/text_model_splitter_item.h>
 #include <business_layer/model/text/text_model_text_item.h>
@@ -143,9 +144,15 @@ QVector<TextModelItem*> parseScenes(ScreenplayTextModel* _model, QString _founta
         return {};
     }
 
+    //
+    // The importer looks for blank lines around headings and transitions ("CUT TO:"), so the first
+    // and the last line need them too
+    //
+    _fountain.prepend(QLatin1Char('\n')).append(QLatin1Char('\n'));
+
     const ScreenplayFountainImporter importer;
     const bool keepSceneNumbers = false;
-    const auto xml = importer.screenplayText(QLatin1Char('\n') + _fountain, keepSceneNumbers).text;
+    const auto xml = importer.screenplayText(_fountain, keepSceneNumbers).text;
 
     QVector<TextModelItem*> items;
     bool hasLooseText = false;

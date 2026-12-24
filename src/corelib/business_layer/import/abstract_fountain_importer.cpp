@@ -853,11 +853,14 @@ QString AbstractFountainImporter::documentText(const QString& _text, bool _keepS
                 // Начинается комментарий
                 //
             } else if (paragraphText == TextHelper::smartToUpper(paragraphText) && i != 0
-                       && paragraphs[i - 1].isEmpty() && i + 1 < paragraphsCount
-                       && paragraphs[i + 1].isEmpty() && paragraphText.endsWith("TO:")) {
+                       && paragraphs[i - 1].isEmpty()
+                       && (i + 1 == paragraphsCount || paragraphs[i + 1].isEmpty())
+                       && paragraphText.endsWith("TO:")) {
                 //
                 // Если состоит только из заглавных букв, предыдущая и следующая строки пустые
                 // и заканчивается "TO:", то это переход
+                //
+                // Jenny Script fork: the end of the text counts as an empty line
                 //
                 currentBlockType = TextParagraphType::Transition;
             } else if (paragraphText.startsWith("(") && paragraphText.endsWith(")")
